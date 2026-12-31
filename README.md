@@ -38,3 +38,11 @@ Use **Extensions** to filter by type, harness and status. **Add extension** offe
 - **Commands, agents and Cursor rules** use local Markdown files. **Hooks** use JSON arrays grouped by event. Use the harness's exact event name and rule format. Hub checks JSON structure but cannot verify every harness schema or whether a given event is supported. Hooks can run code automatically.
 
 Native command previews show the CLI arguments, working directory and configuration snapshot paths. The CLI can download third-party software or modify additional files. Snapshots cover the listed settings and registry files only. Restoring them cannot reinstall plugin files, reverse downloads or roll back CLI side effects. Restart the relevant harness after changing plugins. Only approve trusted packages and projects.
+
+## Activity cleanup (0.3)
+
+Open **Cleanup**, choose 1–3650 days and select **Scan activity**. Hub reads local JSONL session files under Codex sessions and archived_sessions, Claude projects and Cursor projects. It looks for timestamped tool calls, including named MCP tools, explicit skill calls and direct reads of SKILL.md. The scan runs on demand. Hub does not send or persist conversation content or the activity index.
+
+The latest recognized call is a lower bound on activity. Deleted history, indirect tool execution, custom names and unsupported transcript formats can hide more recent use. The time window uses complete 24-hour periods. Missing dates, no recorded calls, ambiguous names, detected read failures and recently modified skills protect entries from batch removal. Plugin components are excluded. Hub does not infer inactivity from file age alone.
+
+Review the checked entries, clear anything you want to keep and confirm removal. Hub rechecks activity before applying the batch. Selected standalone skill folders include supporting files and scripts. MCP removal affects only configuration entries. Use **Settings → Backups** to restore the batch together.

@@ -10,7 +10,14 @@ let db,
   page = 0,
   filter = "",
   timer;
-const pages = ["Overview", "Harnesses", "Extensions", "Discover", "Settings"];
+const pages = [
+  "Overview",
+  "Harnesses",
+  "Extensions",
+  "Discover",
+  "Settings",
+  "Cleanup",
+];
 function toast(msg) {
   clearTimeout(timer);
   $("#toast").textContent = msg;
@@ -100,7 +107,7 @@ function row(r) {
 const empty =
   '<div class="empty"><b>No extensions found</b><p>Add an extension or check your paths in Settings.</p></div>';
 function harness(t) {
-  return `<div class="row"><i>${t.name[0]}</i><div class="grow"><b>${t.name}</b><small>${esc(t.scope)} · ${esc(t.path)}</small><small>${esc(t.binary)}</small></div><em class="${t.found ? "" : "muted"}">${t.found ? "Detected" : "Not detected"}</em><button onclick="nav(2,'${t.id}')">${db.rows.filter((r) => r.id === t.id).length} extensions ›</button></div>`;
+  return `<div class="row"><i class="brand${Number(t.id) % 3}">${["✳", "✺", "◩"][Number(t.id) % 3]}</i><div class="grow"><b>${t.name}</b><small>${esc(t.scope)} · ${esc(t.path)}</small><small>${esc(t.binary)}</small></div><em class="${t.found ? "" : "muted"}">${t.found ? "Detected" : "Not detected"}</em><button onclick="nav(2,'${t.id}')">${db.rows.filter((r) => r.id === t.id).length} extensions ›</button></div>`;
 }
 function select(id, title, list) {
   return (
@@ -192,10 +199,12 @@ function field(id, label, value = "") {
   );
 }
 function render() {
-  $("nav").innerHTML = pages
+  scanSerial++;
+  usageResult = null;
+  $("nav").innerHTML = [0, 1, 2, 3, 5, 4]
     .map(
-      (p, i) =>
-        `<button style="width:100%" class="${page === i ? "active" : ""}" onclick="nav(${i})"><span>${["⊞", "▣", "◇", "◎", "⚙"][i]}</span>${p}</button>`,
+      (i) =>
+        `<button style="width:100%" class="${page === i ? "active" : ""}" onclick="nav(${i})"><span>${["⊞", "▣", "◇", "◎", "⚙", "✧"][i]}</span>${pages[i]}</button>`,
     )
     .join("");
   const { rows, targets, issues, prefs, backups } = db;
@@ -209,8 +218,10 @@ function render() {
       "Expand plugins to see bundled components, or filter by type to browse them individually.",
       "Local marketplaces and MCP starter servers",
       "Local preferences and recovery",
+      "Review activity and remove unused extensions in one batch.",
     ][page] +
     '</small></div><button onclick="refresh()">↻ Refresh</button><button class="primary" onclick="addExtension()">＋ Add extension</button></header>';
+  if (page === 5) html += cleanupView();
   if (page < 2)
     html += issues.map((v) => '<p class="warn">' + esc(v) + "</p>").join("");
   if (!page)
@@ -233,7 +244,7 @@ function render() {
             "</div></div>",
         )
         .join("") +
-      "</div><h2>Harnesses</h2>";
+      `</div><div class="sweep banner"><div class="grow"><div class="eyeline">WORKSPACE CLEANUP</div><h2>What’s still in use?</h2><p>Review inactive skills and MCP servers across your harnesses.</p></div><button onclick="nav(5)">Check activity →</button></div><h2>Harnesses</h2>`;
   if (page < 2)
     html +=
       "<section>" +
@@ -737,4 +748,124 @@ function fileTargets() {
     )
     .map((t) => `<option value="${t.id}">${t.name} · ${esc(t.scope)}</option>`)
     .join("");
+}
+
+let usageResult = null,
+  days = 30,
+  scanSerial = 0;
+function cleanupView() {
+  return `<div class="sweep"><div class="eyeline">LOCAL ACTIVITY</div>
+ <h2>Find inactive extensions</h2>
+ <p>Check standalone skills and MCP servers against recorded tool calls. Bundled components stay with their plugins.</p>
+ <div class="line"><label for="days">No recorded use for</label><input type="number" min="1" max="3650" id="days" value="${days}" oninput="resetScan()"><span>days</span>
+ <button class="primary" id="runScan" onclick="runScan()">Scan activity</button></div>
+ <div class="line shortcuts">${[7, 30, 60, 90, 180].map((n) => `<button onclick="$('#days').value=${n};resetScan()">${n} days</button>`).join("")}</div></div>
+ <div id="results"><section class="empty"><b>Review before you remove</b><p>Choose a time window to scan local session history. The scan reads tool events on this Mac only. No chat content is saved by Hub.</p><small>Missing or incomplete history, ambiguous names and undated activity stay protected.</small></section></div>`;
+}
+function resetScan() {
+  scanSerial++;
+  usageResult = null;
+  $("#results").innerHTML = "";
+  $("#runScan").disabled = false;
+  $("#runScan").textContent = "Scan activity";
+}
+async function runScan() {
+  const n = Number($("#days").value);
+  if (!Number.isInteger(n) || n < 1 || n > 3650)
+    return toast("Enter 1 to 3650 whole days.");
+  days = n;
+  const serial = ++scanSerial;
+  $("#runScan").disabled = true;
+  $("#runScan").textContent = "Scanning…";
+  $("#results").innerHTML = "<p>Reading local tool events…</p>";
+  try {
+    const result = await api("usage", days);
+    if (serial !== scanSerial || page !== 5) return;
+    usageResult = result;
+    const eligible = result.items
+      .filter((r) => !r.reason)
+      .sort((a, b) => b.age - a.age);
+    const kept = result.items.filter((r) => r.reason);
+    const renderItem = (item) => {
+      const r = db.rows[item.index],
+        t = db.targets[r.id];
+      return `<label class="row checkrow">${!item.reason ? `<input type="checkbox" checked class="pick" value="${item.index}" onchange="countPicks()">` : ""}<em class="type t${r.kind}">${r.kind}</em><div class="grow"><b>${esc(r.name)}</b><small>${t.name} · ${esc(t.scope)}</small></div><div class="last">${item.reason || item.age + " days ago"}<small>${item.last ? "Last seen " + new Date(item.last * 1000).toLocaleDateString() : ""}</small></div></label>`;
+    };
+    $("#results").innerHTML =
+      `<div class="resultbar"><div class="grow"><h2>${eligible.length} eligible · ${kept.length} protected</h2><small>${result.scanned} local session files checked</small></div>${eligible.length ? '<button onclick="togglePicks()" id="selectAll">Clear all</button><button class="primary" id="review" onclick="reviewCleanup()">Review removal</button>' : ""}</div>
+ <p>History can be incomplete. Last seen means the latest recognized call in the files available on this Mac.</p>
+ ${eligible.length ? "<section>" + eligible.map(renderItem).join("") + "</section>" : '<section class="empty"><b>No confirmed matches</b><p>Cleanup requires a dated use older than the selected window. Extensions without a recorded use stay installed.</p></section>'}
+ ${kept.length ? `<details class="kept" ${eligible.length ? "" : "open"}><summary>Protected items (${kept.length})</summary><section>${kept.map(renderItem).join("")}</section></details>` : ""}`;
+    if (eligible.length) countPicks();
+  } catch {
+    if (serial === scanSerial && page === 5)
+      $("#results").textContent = "Scan unavailable. Refresh and try again.";
+  } finally {
+    if (serial === scanSerial && page === 5) {
+      $("#runScan").disabled = false;
+      $("#runScan").textContent = "Scan again";
+    }
+  }
+}
+function picks() {
+  return Array.from(document.querySelectorAll(".pick:checked"), (el) =>
+    Number(el.value),
+  );
+}
+function countPicks() {
+  const n = picks().length;
+  $("#review").disabled = !n;
+  $("#review").textContent = "Review removal (" + n + ")";
+  $("#selectAll").textContent = n ? "Clear all" : "Select all";
+}
+function togglePicks() {
+  const checked = !picks().length;
+  document.querySelectorAll(".pick").forEach((el) => (el.checked = checked));
+  countPicks();
+}
+async function reviewCleanup() {
+  const indices = picks(),
+    current = usageResult;
+  const plan = await api("cleanup", { token: current.token, indices });
+  if (page !== 5 || current !== usageResult) return;
+  const names = indices
+    .map((i) => {
+      const r = db.rows[i],
+        t = db.targets[r.id];
+      return `<div class="row"><em class="type t${r.kind}">${r.kind}</em><div class="grow"><b>${esc(r.name)}</b><small>${t.name} · ${esc(t.scope)}</small></div></div>`;
+    })
+    .join("");
+  popup(
+    "Remove " +
+      indices.length +
+      " extension" +
+      (indices.length === 1 ? "" : "s") +
+      "?",
+    `<p>Last recorded use at least ${current.days} days ago. Review the selected scopes.</p><section>${names}</section>
+ <p class="warn">This removes entire skill folders, including scripts, and selected MCP configuration entries. Shared folders can affect other tools. A single backup will be available in Settings.</p>
+ <details><summary>${plan.files.length} affected files</summary>${plan.files.map((f) => "<small>" + esc(f) + "</small>").join("")}</details>`,
+    "Remove selected",
+    async () => {
+      const button = $("#go"),
+        cancel = $("dialog footer button");
+      button.disabled = cancel.disabled = true;
+      modal.oncancel = (event) => event.preventDefault();
+      $("#error").textContent = "Rechecking usage and saving a backup…";
+      try {
+        db = await api("apply", plan.token);
+        modal.close();
+        render();
+        $("#results").innerHTML =
+          `<section class="empty"><b>Removed ${indices.length} extension${indices.length === 1 ? "" : "s"}</b><p>Restore the batch from your latest backup.</p><button onclick="restore(0)">Review restore</button></section>`;
+      } finally {
+        modal.oncancel = null;
+        cancel.disabled = false;
+      }
+    },
+  );
+  $("#go").className = "danger";
+  const cancel = $("dialog footer button");
+  cancel.textContent = "Cancel";
+  cancel.focus();
+  modal.scrollTop = 0;
 }

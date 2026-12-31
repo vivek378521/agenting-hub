@@ -78,6 +78,17 @@ class Adapter:
             raise ValueError("Configuration did not round-trip")
         return raw
 
+    def remove_server(self, d, name):
+        group = d[self.key]
+        del group[name]
+        # TOML omits an implicit parent when its last subtable disappears.
+        if (
+            not group
+            and isinstance(group, tomlkit.items.Table)
+            and group.is_super_table()
+        ):
+            del d[self.key]
+
     def encode(self, s):
         validate(s)
         out = dict(s)
@@ -159,6 +170,7 @@ class Engine:
     def scan(self):
         from .extensions import discover, marketplaces
 
+        self.usage = self.pending = self.cleanup_guard = None
         self.listings = marketplaces(self.home)
         self.locations = {}
         self.targets = {}
@@ -288,14 +300,7 @@ class Engine:
                 d[a.key] = {}
             group = d[a.key]
             if action == "remove":
-                del group[name]
-                # TOML omits an implicit parent when its last subtable disappears.
-                if (
-                    not group
-                    and isinstance(group, tomlkit.items.Table)
-                    and group.is_super_table()
-                ):
-                    del d[a.key]
+                a.remove_server(d, name)
             else:
                 if action == "install" and name in group:
                     raise ValueError("Server already exists")
@@ -347,6 +352,9 @@ class Engine:
     def apply(self, token):
         if not self.pending or self.pending[0] != token:
             raise ValueError("Preview expired")
+        from .usage import recheck
+
+        recheck(self, token)
         _, changes, modes, native, roots = self.pending
         self.pending = None
         folder = self.state / (

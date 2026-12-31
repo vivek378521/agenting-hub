@@ -24,6 +24,10 @@ class API:
         e = self._e
         if op == "scan":
             return e.scan()
+        if op in ("usage", "cleanup"):
+            from . import usage
+
+            return usage.scan(e, x) if op == "usage" else usage.plan(e, x)
         if op == "settings":
             for k, v in x.items():
                 if k == "projects":

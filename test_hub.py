@@ -197,3 +197,130 @@ class Hub(unittest.TestCase):
         self.e.scan()
         with self.assertRaises(ValueError):
             plan(self.e, dict(index=0, action="edit", original="stale", text="new"))
+
+    def events(self, days, name, skill=None):
+        from datetime import datetime, timezone, timedelta
+
+        event = {
+            "timestamp": (
+                datetime.now(timezone.utc) - timedelta(days=days)
+            ).isoformat(),
+            "type": "assistant",
+            "message": {
+                "content": [
+                    {"type": "tool_use", "name": name, "input": {"skill": skill}}
+                ]
+            },
+        }
+        write(
+            self.home / ".claude/projects/session" / f"{days}-{name}.jsonl",
+            json.dumps(event).encode() + b"\n",
+        )
+
+    def batch(self):
+        from agenting_hub import usage
+        import time
+
+        config = self.home / ".claude.json"
+        write(
+            config,
+            json.dumps(
+                {
+                    "model": "keep",
+                    "mcpServers": {
+                        k: {"command": "demo"}
+                        for k in ["one", "two", "active", "unknown"]
+                    },
+                }
+            ).encode(),
+        )
+        skill = self.home / ".claude/skills/demo/SKILL.md"
+        write(skill, b"# Demo")
+        t = time.time() - 90 * 86400
+        os.utime(skill, (t, t))
+        self.events(80, "Skill", "demo")
+        for n in ["one", "two", "active"]:
+            self.events(60, "mcp__" + n + "__ping")
+        self.events(1, "mcp__active__ping")
+        self.e.scan()
+        result = usage.scan(self.e, 30)
+        eligible = [r["index"] for r in result["items"] if not r["reason"]]
+        self.assertEqual(
+            {self.e.inventory[i]["name"] for i in eligible}, {"one", "two", "demo"}
+        )
+        return (
+            config,
+            skill,
+            usage.plan(self.e, dict(token=result["token"], indices=eligible)),
+        )
+
+    def test_batch_restore(self):
+        config, skill, preview = self.batch()
+        original = config.read_bytes()
+        self.assertTrue(skill.exists())
+        self.assertEqual(len(preview["files"]), 2)
+        self.e.apply(preview["token"])
+        self.assertFalse(skill.exists())
+        self.assertEqual(
+            set(json.loads(config.read_bytes())["mcpServers"]), {"active", "unknown"}
+        )
+        backups = self.e.scan()["backups"]
+        self.assertEqual(len(backups), 1)
+        self.e.apply(self.e.restore(backups[0])["token"])
+        self.assertEqual(config.read_bytes(), original)
+        self.assertTrue(skill.exists())
+
+    def test_batch_rechecks_activity(self):
+        config, skill, preview = self.batch()
+        original = config.read_bytes()
+        self.events(0, "mcp__two__query")
+        with self.assertRaises(ValueError):
+            self.e.apply(preview["token"])
+        self.assertTrue(skill.exists())
+        self.assertEqual(config.read_bytes(), original)
+
+    def test_protected_activity(self):
+        from agenting_hub import usage
+
+        self.batch()
+        for days in (0, -2, 3651, 1.5, False):
+            with self.assertRaises(ValueError):
+                usage.scan(self.e, days)
+        result = usage.scan(self.e, 90)
+        self.assertTrue(all(i["reason"] for i in result["items"]))
+        with self.assertRaises(ValueError):
+            usage.plan(self.e, dict(token=result["token"], indices=[0]))
+
+    def test_mixed_history(self):
+        from agenting_hub import usage
+
+        self.install()
+        self.e.scan()
+        record = {
+            "timestamp": "2020-01-02T00:00:00Z",
+            "type": "response_item",
+            "payload": {
+                "type": "function_call",
+                "name": "mcp__demo__ping",
+                "arguments": "{}",
+            },
+        }
+        write(self.home / ".codex/sessions/sample.jsonl", json.dumps(record).encode())
+        record = {
+            "role": "assistant",
+            "message": {
+                "content": [
+                    {
+                        "type": "tool_use",
+                        "name": "CallMcpTool",
+                        "input": {"server": "demo"},
+                    }
+                ]
+            },
+        }
+        write(self.home / ".cursor/projects/sample.jsonl", json.dumps(record).encode())
+        result = usage.scan(self.e, 30)
+        self.assertEqual(
+            [i["reason"] for i in result["items"]],
+            ["", "No recorded use", "Unverified activity"],
+        )
