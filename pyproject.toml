@@ -1,0 +1,21 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+[project]
+name = "agenting-hub"
+version = "0.2.1"
+description = "A local macOS desktop manager for MCP servers, skills and plugins across Codex, Claude Code and Cursor."
+readme = "README.md"
+classifiers = ["Development Status :: 3 - Alpha", "Operating System :: MacOS :: MacOS X", "Programming Language :: Python :: 3"]
+requires-python = ">=3.11"
+dependencies = ["pywebview>=6,<7", "tomlkit>=0.13,<1", "PyYAML>=6", "mcp>=1.20,<2"]
+[project.scripts]
+agenting-hub = "agenting_hub:main"
+
+[project.urls]
+Homepage = "https://agenting.tech/hub"
+Repository = "https://github.com/vivek378521/agenting-hub"
+Issues = "https://github.com/vivek378521/agenting-hub/issues"
+
+[tool.hatch.build.targets.sdist]
+include = ["/agenting_hub", "/README.md", "/pyproject.toml", "/test_hub.py"]
