@@ -11,7 +11,19 @@ class API:
     def call(self, op, data):
         with self._lock:
             try:
-                return {"result": self._dispatch(op, data)}
+                result = self._dispatch(op, data)
+                if (
+                    hasattr(self, "_window")
+                    and isinstance(result, dict)
+                    and "findings" in result
+                ):
+                    from PyObjCTools.AppHelper import callAfter
+                    from .control import menu_status
+
+                    callAfter(
+                        menu_status, len(result["findings"]) + len(result["issues"])
+                    )
+                return {"result": result}
             except Exception as err:
                 msg = (
                     str(err)
@@ -22,6 +34,62 @@ class API:
 
     def _dispatch(self, op, x):
         e = self._e
+        from . import control
+
+        if op == "save_recipe":
+            import webview
+
+            text = self._dispatch("export", x)
+            path = self._window.create_file_dialog(
+                webview.FileDialog.SAVE,
+                save_filename="agenting.json",
+                file_types=("JSON (*.json)",),
+            )
+            if not path:
+                return False
+            target = Path(path if isinstance(path, str) else path[0])
+            if target.suffix != ".json":
+                raise ValueError("Choose a .json filename")
+            write(target, text.encode())
+            return True
+        if op == "import":
+            return control.import_setup(e, x)
+        if op == "export":
+            servers = {}
+            for i, n in x:
+                s = control.portable(e, i, n)
+                args = s.get("args", [])
+                if not control.recipe(s, n):
+                    raise ValueError(
+                        "Only plain npx -y @scope/package recipes can be shared"
+                    )
+                if n in servers and servers[n] != args[1]:
+                    raise ValueError("Conflicting package names")
+                servers[n] = args[1]
+            if not servers:
+                raise ValueError("Select servers to share")
+            return json.dumps(dict(version=1, servers=servers), indent=2)
+        if op == "profile":
+            return control.profile(e, x)
+        if op == "sync":
+            return control.sync(e, x)
+        if op == "history":
+            return control.history(e, x)
+        if op == "diff":
+            import difflib
+
+            if not e.pending or x["token"] != e.pending[0]:
+                raise ValueError("Preview expired")
+            old, new = e.pending[1][Path(x["path"])]
+            if max(len(old or b""), len(new or b"")) > 512000:
+                raise ValueError("File too large to display")
+            return "\n".join(
+                difflib.unified_diff(
+                    (old or b"").decode().splitlines(),
+                    (new or b"").decode().splitlines(),
+                    lineterm="",
+                )
+            )
         if op == "scan":
             return e.scan()
         if op in ("usage", "cleanup"):
@@ -84,7 +152,13 @@ class API:
                     raise ValueError(
                         "MCP handshake failed. Check command, endpoint and credentials."
                     )
-                return json.loads(result.stdout)
+                info = json.loads(result.stdout)
+                if not hasattr(e, "schemas"):
+                    e.schemas = {}
+                e.schemas[control.digest(json.dumps(s, sort_keys=True).encode())] = (
+                    control.estimate(json.dumps(info))
+                )
+                return [item["name"] for item in info]
             except subprocess.TimeoutExpired:
                 raise ValueError("Connection timed out")
 
@@ -118,12 +192,16 @@ def main():
     html = (
         (base / "index.html")
         .read_text()
-        .replace("/*SCRIPT*/", (base / "ui.js").read_text())
+        .replace(
+            "/*SCRIPT*/",
+            (base / "ui.js").read_text() + "\n" + (base / "control.js").read_text(),
+        )
     )
-    webview.create_window(
+    api = API(Engine(Path.home(), state))
+    api._window = webview.create_window(
         "Agenting Hub",
         html=html,
-        js_api=API(Engine(Path.home(), state)),
+        js_api=api,
         width=1120,
         height=760,
         min_size=(880, 580),

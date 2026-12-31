@@ -17,6 +17,13 @@ const pages = [
   "Discover",
   "Settings",
   "Cleanup",
+  "Health",
+  "Profiles",
+  "Sync",
+  "Context",
+  "History",
+  "Security",
+  "Share",
 ];
 function toast(msg) {
   clearTimeout(timer);
@@ -107,7 +114,8 @@ function row(r) {
 const empty =
   '<div class="empty"><b>No extensions found</b><p>Add an extension or check your paths in Settings.</p></div>';
 function harness(t) {
-  return `<div class="row"><i class="brand${Number(t.id) % 3}">${["✳", "✺", "◩"][Number(t.id) % 3]}</i><div class="grow"><b>${t.name}</b><small>${esc(t.scope)} · ${esc(t.path)}</small><small>${esc(t.binary)}</small></div><em class="${t.found ? "" : "muted"}">${t.found ? "Detected" : "Not detected"}</em><button onclick="nav(2,'${t.id}')">${db.rows.filter((r) => r.id === t.id).length} extensions ›</button></div>`;
+  const count = db.rows.filter((r) => r.id === t.id && !bundled(r)).length;
+  return `<div class="row agent"><i class="brand${Number(t.id) % 3}">${["✳", "✺", "◩"][Number(t.id) % 3]}</i><div class="grow"><b>${t.name}</b>${page === 1 ? `<small>${esc(t.scope)} · ${esc(t.path)}</small><small>${esc(t.binary)}</small>` : ""}</div><em class="${t.found ? "" : "muted"}">${t.found ? "Detected" : "Not detected"}</em><button onclick="nav(2,'${t.id}')">${count} extension${count === 1 ? "" : "s"} <span aria-hidden="true">›</span></button></div>`;
 }
 function select(id, title, list) {
   return (
@@ -138,6 +146,24 @@ function chooseKind(i) {
   inventory();
 }
 function inventory() {
+  document.getElementById("suggested")?.remove();
+  const dest = db.targets[$("#target").value];
+  if (dest) {
+    const suggestions = db.profiles
+      .map((profile, i) =>
+        profile.paths.includes(dest.path)
+          ? `<button onclick="profileAction(${i},'activate')">Review ${esc(profile.name)}</button>`
+          : "",
+      )
+      .join("");
+    if (suggestions)
+      $("#types").insertAdjacentHTML(
+        "beforebegin",
+        '<p id="suggested">Profiles for this destination　' +
+          suggestions +
+          "</p>",
+      );
+  }
   $("#types").innerHTML = kinds
     .map((k, i) => {
       const count = db.rows.filter(
@@ -198,69 +224,71 @@ function field(id, label, value = "") {
     '"></label>'
   );
 }
+const navPaths = [
+  "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
+  "M3 4h18v13H3zM8 21h8M12 17v4",
+  "M12 2 3 7v10l9 5 9-5V7zM3 7l9 5 9-5M12 12v10",
+  "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M16 8l-2.5 5.5L8 16l2.5-5.5z",
+  "M3 7h4m5 0h9M3 17h9m5 0h4M12 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0M17 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0",
+  "M10 4Q10 11 3 12Q10 13 10 20Q11 13 18 12Q11 11 10 4ZM19 2v5m-2.5-2.5h5",
+  "M2 12h5l3-8 4 16 3-8h5",
+  "M3 7l9-5 9 5-9 5zM3 12l9 5 9-5M3 17l9 5 9-5",
+  "M3 7h18l-4-4M21 17H3l4 4",
+  "M3 12a9 9 0 1 0 9-9v9zM16 3a9 9 0 0 1 5 5h-5z",
+  "M3 4v6h6M3 10a9 9 0 1 1 1 7M12 7v5l4 2",
+  "M12 2 4 5v6q0 7 8 11 8-4 8-11V5zM9 12l2 2 4-4",
+  "M12 15V2m-4 4 4-4 4 4M6 10H3v11h18V10h-3",
+];
+function navIcon(i) {
+  return `<svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="${navPaths[i]}"/></svg>`;
+}
 function render() {
   scanSerial++;
   usageResult = null;
-  $("nav").innerHTML = [0, 1, 2, 3, 5, 4]
-    .map(
-      (i) =>
-        `<button style="width:100%" class="${page === i ? "active" : ""}" onclick="nav(${i})"><span>${["⊞", "▣", "◇", "◎", "⚙", "✧"][i]}</span>${pages[i]}</button>`,
-    )
-    .join("");
+  const links = (ids) =>
+    ids
+      .map(
+        (i) =>
+          `<button style="width:100%" class="${page === i ? "active" : ""}" onclick="nav(${i})">${navIcon(i)}${pages[i]}</button>`,
+      )
+      .join("");
+  const tools = [1, 8, 9, 11, 10, 12, 5];
+  $("nav").innerHTML =
+    links([0, 2, 3, 7, 6]) +
+    `<details ${tools.includes(page) ? "open" : ""}><summary>More tools</summary>${links(tools)}</details>` +
+    links([4]);
   const { rows, targets, issues, prefs, backups } = db;
   let html =
     '<header><div class="grow"><h1>' +
     pages[page] +
     "</h1><small>" +
     [
-      "Your local agent ecosystem",
+      "Your local workspace",
       "Global and project configurations",
       "Expand plugins to see bundled components, or filter by type to browse them individually.",
       "Local marketplaces and MCP starter servers",
       "Local preferences and recovery",
       "Review activity and remove unused extensions in one batch.",
-    ][page] +
-    '</small></div><button onclick="refresh()">↻ Refresh</button><button class="primary" onclick="addExtension()">＋ Add extension</button></header>';
+    ].concat(subtitles)[page] +
+    '</small></div><button onclick="refresh()">↻ Refresh</button>' +
+    ([0, 2, 3].includes(page)
+      ? '<button class="primary" onclick="addExtension()">＋ Add extension</button>'
+      : "") +
+    "</header>";
+  if (page >= 6) html += controlView();
   if (page === 5) html += cleanupView();
-  if (page < 2)
-    html += issues.map((v) => '<p class="warn">' + esc(v) + "</p>").join("");
-  if (!page)
+  if (!page) {
+    const count = issues.length + db.findings.length;
+    const total = rows.filter((r) => !bundled(r)).length;
+    html += `<div class="sweep banner"><div class="grow"><h2>${count ? count + " item" + (count === 1 ? "" : "s") + " to review" : "No issues found"}</h2><p>${targets.slice(0, 3).filter((t) => t.found).length} of 3 agents detected · ${total} extension${total === 1 ? "" : "s"}</p></div><button onclick="nav(6)">View health →</button></div>
+    <div class="line agents"><h2 class="grow">Your agents</h2><button onclick="nav(1)">All configurations →</button></div>
+    <section>${targets.slice(0, 3).map(harness).join("")}</section>`;
+  }
+  if (page === 1)
     html +=
-      '<div class="grid">' +
-      [
-        [
-          "Harnesses detected",
-          targets.slice(0, 3).filter((t) => t.found).length + " / 3",
-        ],
-        ["Extensions & components", rows.length],
-        ["Configuration issues", issues.length],
-      ]
-        .map(
-          ([k, v]) =>
-            '<div class="box"><small>' +
-            k +
-            '</small><div class="num">' +
-            v +
-            "</div></div>",
-        )
-        .join("") +
-      `</div><div class="sweep banner"><div class="grow"><div class="eyeline">WORKSPACE CLEANUP</div><h2>What’s still in use?</h2><p>Review inactive skills and MCP servers across your harnesses.</p></div><button onclick="nav(5)">Check activity →</button></div><h2>Harnesses</h2>`;
-  if (page < 2)
-    html +=
+      issues.map((v) => '<p class="warn">' + esc(v) + "</p>").join("") +
       "<section>" +
-      targets
-        .slice(0, page ? undefined : 3)
-        .map(harness)
-        .join("") +
-      "</section>";
-  if (!page)
-    html +=
-      "<h2>Extensions</h2><section>" +
-      (rows
-        .filter((r) => !bundled(r))
-        .slice(0, 5)
-        .map(row)
-        .join("") || empty) +
+      targets.map(harness).join("") +
       "</section>";
   if (page === 2)
     html +=
@@ -302,6 +330,8 @@ function render() {
     inventory();
   }
   if (page === 3) searchCatalog("");
+  if (page === 10) loadHistory();
+  if (page === 8) syncMatrix();
 }
 function searchCatalog(q) {
   $("#market").innerHTML =
@@ -361,8 +391,19 @@ function preview(p, summary = "") {
           : p.warning || summary,
       ) +
       "</pre>" +
-      p.files.map((f) => "<p>" + esc(f) + "</p>").join("") +
-      '<p class="warn">A local backup will be saved first. Harnesses may run configured software on startup. Only approve trusted extensions.</p>',
+      p.files
+        .map(
+          (f, i) =>
+            "<p>" +
+            esc(f) +
+            (p.command
+              ? ""
+              : ' <button class="diff" data-file="' +
+                i +
+                '">Reveal diff</button></p>'),
+        )
+        .join("") +
+      '<p class="warn">Diffs can reveal credentials. A local backup will be saved first. Harnesses may run configured software on startup. Only approve trusted extensions.</p>',
     "Apply changes",
     async () => {
       $("#go").disabled = true;
@@ -372,6 +413,18 @@ function preview(p, summary = "") {
       render();
       toast("Changes saved");
     },
+  );
+  modal.querySelectorAll(".diff").forEach(
+    (b) =>
+      (b.onclick = async () => {
+        const diff = await api("diff", {
+          token: p.token,
+          path: p.files[b.dataset.file],
+        });
+        const pre = document.createElement("pre");
+        pre.textContent = diff || "No text changes";
+        b.replaceWith(pre);
+      }),
   );
 }
 async function manage(i, action) {
@@ -399,6 +452,7 @@ async function manage(i, action) {
         $("#go").disabled = true;
         $("#error").textContent = "Connecting…";
         const tools = await api("test", r);
+        await refresh();
         popup(
           "Connected · " + tools.length + " tools",
           "<pre>" + esc(tools.join("\n")) + "</pre>",

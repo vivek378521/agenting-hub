@@ -13,7 +13,11 @@ async def probe(s):
         async with transport as streams, ClientSession(*streams[:2]) as client:
             info = await client.initialize()
             tools = await client.list_tools() if info.capabilities.tools else None
-            return [t.name for t in tools.tools] if tools else []
+            return (
+                [t.model_dump(mode="json", exclude_none=True) for t in tools.tools]
+                if tools
+                else []
+            )
 
 
 if __name__ == "__main__":

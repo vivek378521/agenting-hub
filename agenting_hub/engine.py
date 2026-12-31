@@ -267,11 +267,16 @@ class Engine:
             [p.name for p in self.state.glob("*/manifest.json") for p in [p.parent]],
             reverse=True,
         )
+        from .control import inspect, profiles
+
+        findings, instruction_issues = inspect(self, targets)
         return dict(
+            findings=findings,
+            profiles=profiles(self),
             rows=rows,
             catalogue=catalogue,
             targets=targets,
-            issues=issues,
+            issues=issues + instruction_issues,
             prefs=self.prefs,
             backups=backups,
         )
@@ -317,6 +322,7 @@ class Engine:
 
     def preview(self, changes, label, modes=None, native=None, roots=None):
         token = uuid.uuid4().hex
+        self.label = label
         self.pending = (token, changes, modes or {}, native, roots or [])
         return dict(token=token, label=label, files=[str(p) for p in changes])
 
@@ -361,6 +367,7 @@ class Engine:
             time.strftime("%Y%m%d-%H%M%S") + "-" + str(time.time_ns())
         )
         folder.mkdir(mode=0o700, parents=True)
+        write(folder / "label", self.label.encode())
         if native:
             from .extensions import execute_native
 

@@ -324,3 +324,112 @@ class Hub(unittest.TestCase):
             [i["reason"] for i in result["items"]],
             ["", "No recorded use", "Unverified activity"],
         )
+
+    def test_sync_review(self):
+        api = API(self.e)
+        self.e.apply(
+            self.e.plan(
+                ["1"],
+                "demo",
+                {"url": "https://example.org", "headers": {"X": "private-value"}},
+                "install",
+            )["token"]
+        )
+        self.e.scan()
+        plan = api._dispatch("sync", {"items": [["1", "demo", ["0", "2"]]]})
+        self.assertNotIn("private-value", plan["warning"])
+        self.assertIn(
+            "http_headers",
+            api._dispatch("diff", dict(token=plan["token"], path=plan["files"][0])),
+        )
+        self.e.apply(plan["token"])
+        data = self.e.scan()
+        self.assertEqual(self.e.server("0", "demo"), self.e.server("1", "demo"))
+        self.assertEqual(self.e.server("2", "demo"), self.e.server("1", "demo"))
+        self.assertIn("# keep", self.codex.read_text())
+        write(self.codex, b"changed=true")
+        self.assertIn(
+            "changed since snapshot",
+            api._dispatch("history", data["backups"])[0]["files"][0],
+        )
+        with self.assertRaises(ValueError):
+            self.e.restore(data["backups"][0])
+
+    def test_sync_disabled(self):
+        self.install()
+        write(
+            self.codex,
+            self.codex.read_bytes().replace(
+                b"[mcp_servers.demo]", b"[mcp_servers.demo]\nenabled=false"
+            ),
+        )
+        self.e.scan()
+        with self.assertRaises(ValueError):
+            API(self.e)._dispatch("sync", {"items": [["1", "demo", ["0"]]]})
+
+    def test_recipes(self):
+        api = API(self.e)
+        data = {"version": 1, "servers": {"memory": "@example/memory@1.2.3"}}
+        req = dict(text=json.dumps(data), ids=["0", "1"])
+        p = api._dispatch("import", req)
+        self.assertNotIn("memory", self.codex.read_text())
+        self.e.apply(p["token"])
+        self.e.scan()
+        self.assertEqual(json.loads(api._dispatch("export", [["0", "memory"]])), data)
+        with self.assertRaises(ValueError):
+            api._dispatch("import", req)
+        for package in ["--help", "https://example.org", {"env": {"secret": "data"}}]:
+            data["servers"]["memory"] = package
+            with self.assertRaises(ValueError):
+                api._dispatch("import", dict(text=json.dumps(data), ids=["2"]))
+
+    def test_diagnostics(self):
+        self.e.apply(
+            self.e.plan(
+                ["1"],
+                "demo",
+                {"command": "missing-command-xyz", "env": {"key": "private-value"}},
+                "install",
+            )["token"]
+        )
+        data = self.e.scan()
+        self.assertIn("unavailable", data["findings"][0]["message"])
+        self.assertNotIn("private-value", json.dumps(data))
+        with self.assertRaises(ValueError):
+            API(self.e)._dispatch("export", [["1", "demo"]])
+
+    def test_profile_roundtrip(self):
+        api = API(self.e)
+        store = {}
+
+        def vault(key, action, data=None):
+            if action == "save":
+                store[key] = json.loads(json.dumps(data))
+            elif action == "delete":
+                del store[key]
+            else:
+                return store[key]
+
+        with patch("agenting_hub.control.vault", vault):
+            self.install()
+            self.e.scan()
+
+            def save(name, names):
+                return api._dispatch(
+                    "profile",
+                    dict(action="save", name=name, selection={"0": names, "1": names}),
+                )[-1]["key"]
+
+            full = save("Full", ["demo"])
+            lean = save("Lean", [])
+            self.assertNotIn(
+                "example.org", (self.e.state / "profiles.json").read_text()
+            )
+            for key, count in [(lean, 1), (full, 3)]:
+                p = api._dispatch("profile", dict(action="activate", key=key))
+                self.e.apply(p["token"])
+                self.assertEqual(len(self.e.scan()["rows"]), count)
+                self.assertIn("model", self.codex.read_text())
+            self.assertEqual(self.e.server("0", "demo")["headers"]["X"], "value")
+            api._dispatch("profile", dict(action="delete", key=lean))
+            self.assertNotIn(lean, store)
